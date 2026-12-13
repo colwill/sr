@@ -38,7 +38,7 @@ The command-line tool is `rsr`.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/colwill/rsr/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/colwill/sr/refs/heads/main/install.sh | bash
 ```
 
 The script downloads the release binary for your platform, checks it against the release's `SHA256SUMS` file, and
