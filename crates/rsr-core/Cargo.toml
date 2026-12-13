@@ -12,7 +12,6 @@ anyhow.workspace = true
 chrono.workspace = true
 ed25519-dalek.workspace = true
 getrandom.workspace = true
-globset.workspace = true
 hex.workspace = true
 regex.workspace = true
 serde.workspace = true

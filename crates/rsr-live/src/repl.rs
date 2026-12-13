@@ -398,10 +398,8 @@ fn wrap_up_step(s: &mut Session, step: &str) -> Result<bool> {
         }
     }
     s.publish(&format!("rsr(live): {} {step}", ctx.identity.name))?;
-    if s.wrapup_pending()?.first() == Some(&step)
-        && !ui::confirm(&format!("{step} is not complete yet. Continue now?"), true)?
-    {
-        return Ok(false);
+    if s.wrapup_pending()?.first() == Some(&step) {
+        return ui::confirm(&format!("{step} is not complete yet. Continue now?"), true);
     }
     Ok(true)
 }
