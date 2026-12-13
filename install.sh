@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # RunSR (rsr) installer.
 #
-#   curl -fsSL https://raw.githubusercontent.com/colwill/rsr/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/colwill/sr/main/install.sh | bash
 #
 # Environment:
 #   RSR_VERSION      release tag to install (default: latest)
@@ -10,7 +10,7 @@
 #   RSR_OS, RSR_ARCH skip platform detection
 set -euo pipefail
 
-REPO="colwill/rsr"
+REPO="colwill/sr"
 
 say() { printf 'rsr-install: %s\n' "$*"; }
 die() { printf 'rsr-install: error: %s\n' "$*" >&2; exit 1; }

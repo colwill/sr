@@ -1,4 +1,4 @@
-<p align="center" style="width:100%"><a href="https://github.com/colwill/rsr" target="_blank"><img src="logo.png" alt="RUNSR Logo"></a></p>
+<p align="center" style="width:100%"><a href="https://github.com/colwill/sr" target="_blank"><img src="logo.png" alt="RUNSR Logo"></a></p>
 
 
 # SR (Sentient Review)
