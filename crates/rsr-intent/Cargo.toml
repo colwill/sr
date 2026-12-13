@@ -1,0 +1,16 @@
+[package]
+name = "rsr-intent"
+description = "rsr intent: intent contracts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+globset.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rsr-core.workspace = true

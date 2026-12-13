@@ -1,0 +1,21 @@
+[package]
+name = "rsr-pr"
+description = "rsr pr: sign-off manifest, PR summary and review report"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rsr-core.workspace = true
+rsr-intent.workspace = true
+rsr-ledger.workspace = true
+rsr-summary.workspace = true
+rsr-audit.workspace = true
+rsr-decisions.workspace = true

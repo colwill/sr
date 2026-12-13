@@ -1,0 +1,20 @@
+[package]
+name = "rsr-decisions"
+description = "rsr decisions: decision journal and blame traversal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rsr-core.workspace = true
+rsr-ledger.workspace = true
+rsr-summary.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

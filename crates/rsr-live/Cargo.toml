@@ -1,0 +1,28 @@
+[package]
+name = "rsr-live"
+description = "rsr live: pair programming sessions over a git branch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+rsr-core.workspace = true
+rsr-kvc.workspace = true
+rsr-intent.workspace = true
+rsr-ledger.workspace = true
+rsr-summary.workspace = true
+rsr-audit.workspace = true
+rsr-decisions.workspace = true
+rsr-pr.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+tempfile.workspace = true

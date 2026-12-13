@@ -1,0 +1,17 @@
+[package]
+name = "rsr-ccc"
+description = "RunSR integration with ccc (Code Change Capture) >2.0.0"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rsr-core.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

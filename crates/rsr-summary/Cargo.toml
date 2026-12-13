@@ -1,0 +1,23 @@
+[package]
+name = "rsr-summary"
+description = "rsr summary: change brief with risk flags"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+globset.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rsr-core.workspace = true
+rsr-ccc.workspace = true
+rsr-intent.workspace = true
+rsr-ledger.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,30 @@
+[package]
+name = "rsr"
+description = "RunSR: sentient review process for code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "rsr"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+rsr-core.workspace = true
+rsr-ccc.workspace = true
+rsr-intent.workspace = true
+rsr-ledger.workspace = true
+rsr-summary.workspace = true
+rsr-audit.workspace = true
+rsr-decisions.workspace = true
+rsr-pr.workspace = true
+rsr-live.workspace = true
+rsr-install.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+serde_json.workspace = true
