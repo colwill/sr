@@ -1,0 +1,62 @@
+# RunSR configuration. See REFINE.md §8.
+# agent.command example: ["claude", "-p", "--permission-mode", "acceptEdits", "{prompt}"]
+
+base = "rsr/default"
+
+[intent]
+required_approvals = 1
+
+[summary]
+ack_min_severity = "medium"
+large_file_lines = 400
+sensitive_paths = [
+    "**/auth/**",
+    "**/*auth*.*",
+    "**/security/**",
+    "**/*crypto*",
+    "**/*secret*",
+    "**/*password*",
+    "**/migrations/**",
+    "**/*.sql",
+    "**/.env*",
+    "**/permissions/**",
+    "**/payment*/**",
+]
+
+[audit]
+confidence = 0.95
+tolerable_defect_rate = 0.05
+history_weight = 0.5
+min_sample = 1
+
+[agent]
+command = []
+
+[live]
+remote = "origin"
+poll_seconds = 3
+min_participants = 2
+transport = "kvc"
+
+[live.kv]
+url = "redis://127.0.0.1:6379"
+namespace = "rsr"
+push = "never"
+poll_millis = 250
+
+[live.kvc]
+listen = "0.0.0.0:0"
+router = true
+push = "end"
+grace_seconds = 10
+poll_millis = 1000
+
+[ccc]
+mode = "auto"
+sast = true
+timeout_seconds = 300
+
+[records]
+url = "https://github.com/colwill/sr-records.git"
+repo_id = "rsr-d713eefe"
+branch = "main"

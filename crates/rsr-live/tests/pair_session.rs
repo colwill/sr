@@ -136,6 +136,15 @@ fn world_joined_by(
     configure: impl Fn(&mut Ctx),
     before_join: impl Fn(&Ctx, &mut Ctx, &str),
 ) -> World {
+    let mut w = world_before_join(configure);
+    before_join(&w.a, &mut w.b, &w.id);
+    session::join(&mut w.b, &w.id).unwrap();
+    w.a.config.ccc.mode = "off".into();
+    w.b.config.ccc.mode = "off".into();
+    w
+}
+
+fn world_before_join(configure: impl Fn(&mut Ctx)) -> World {
     let tmp = TempDir::new("live");
     let root = tmp.path().to_path_buf();
     let (remote, a_dir, b_dir) = (
@@ -167,12 +176,9 @@ fn world_joined_by(
         live.kvc.router = false;
         live.kvc.push = "never".into();
         configure(ctx);
+        ctx.force_project_records = ctx.config.records.url.is_empty();
     }
-    let change = session::create(&mut a, "Greeting functions").unwrap();
-    before_join(&a, &mut b, &change.id);
-    session::join(&mut b, &change.id).unwrap();
-    a.config.ccc.mode = "off".into();
-    b.config.ccc.mode = "off".into();
+    let change = session::create(&mut a, "Greeting functions", None).unwrap();
     World {
         _tmp: tmp,
         a,
@@ -586,7 +592,7 @@ fn finish_and_check(w: &World, sa: &mut Session, sb: &mut Session) {
 }
 
 #[test]
-fn the_cache_is_the_default_and_git_keeps_a_copy() {
+fn the_cache_is_the_default_and_git_gets_the_code_at_sign_off() {
     let w = world_joined_by(the_defaults_on_one_machine, hand_over_the_join_code);
     assert_eq!(w.a.config.live.transport, "kvc");
     let mut sa = Session::open(&w.a, &w.id).unwrap();
@@ -602,15 +608,43 @@ fn the_cache_is_the_default_and_git_keeps_a_copy() {
         !sa.channel.uses_git(&w.id) && !sb.channel.uses_git(&w.id),
         "both stay on the cache"
     );
-    assert_eq!(git_tip(&w), w.a.git.head().unwrap(), "git has every update");
+    let branch = format!("refs/heads/{}", transport::branch_name(&w.id));
+    assert!(
+        !Git::new(&w.remote).rev_exists(&branch),
+        "the code branch is not on git before everyone has signed off"
+    );
+    let log = w.a.git.run(&["log", "--format=%B", "HEAD"]).unwrap();
+    assert!(log.contains("turn 1 by Alice"), "{log}");
+    assert!(
+        !log.contains("hello") && !log.contains("bye"),
+        "the code commits do not hold the prompts: {log}"
+    );
     finish_and_check(&w, &mut sa, &mut sb);
+    assert_eq!(
+        git_tip(&w),
+        w.a.git.head().unwrap(),
+        "git has the code after sign-off"
+    );
     sa.channel.leave(&w.id);
     sb.channel.leave(&w.id);
 }
 
 #[test]
+fn by_default_a_partner_without_the_cache_cannot_join_through_git() {
+    let mut w = world_before_join(the_defaults_on_one_machine);
+    let branch = format!("refs/heads/{}", transport::branch_name(&w.id));
+    assert!(!Git::new(&w.remote).rev_exists(&branch));
+    let err = session::join(&mut w.b, &w.id).unwrap_err();
+    assert!(format!("{err:#}").contains("join code"), "{err:#}");
+    Session::open(&w.a, &w.id).unwrap().channel.leave(&w.id);
+}
+
+#[test]
 fn a_partner_without_the_cache_moves_the_session_to_git() {
-    let w = world_with(the_defaults_on_one_machine);
+    let w = world_with(|ctx| {
+        the_defaults_on_one_machine(ctx);
+        ctx.config.live.kvc.push = "turn".into();
+    });
     let mut sa = Session::open(&w.a, &w.id).unwrap();
     let mut sb = Session::open(&w.b, &w.id).unwrap();
     assert!(sb.channel.uses_git(&w.id), "Bob had no join code");
@@ -825,8 +859,13 @@ fn pair_with_a_records_repository_over_a_cache_each_engineer_keeps() {
     let mut sb = Session::open(b, &w.id).unwrap();
     let live = format!("live/rsr-test/{}", w.id);
     assert!(
-        files_on(records.path(), &live).is_empty(),
-        "the records travel through the cache, not git"
+        files_on(records.path(), &live).contains(&format!("rsr-test/changes/{}/change.json", w.id)),
+        "the records go to the records repository after every update"
+    );
+    let branch = format!("refs/heads/{}", transport::branch_name(&w.id));
+    assert!(
+        !Git::new(&w.remote).rev_exists(&branch),
+        "the code branch stays off git"
     );
     pair_until_wrap_up(&mut sa, &mut sb);
     assert!(w.b_dir.join("src/hello.rs").exists());
@@ -863,6 +902,7 @@ fn a_partner_who_loses_the_cache_moves_a_session_with_records_to_git() {
             the_defaults_on_one_machine(ctx);
             configure(ctx);
             ctx.config.live.poll_seconds = 1;
+            ctx.config.live.kvc.push = "turn".into();
         },
         hand_over_the_join_code,
     );
@@ -913,4 +953,56 @@ fn a_partner_who_loses_the_cache_moves_a_session_with_records_to_git() {
         .collect();
     assert!(failed.is_empty(), "{failed:#?}");
     sa.channel.leave(&w.id);
+}
+
+#[test]
+fn a_session_needs_a_records_repository() {
+    let tmp = TempDir::new("live");
+    let root = tmp.path().to_path_buf();
+    let seed = root.join("seed");
+    std::fs::create_dir_all(&seed).unwrap();
+    rsr_core::testing::git_repo(&seed);
+    let remote = root.join("remote.git");
+    git(
+        &root,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            seed.to_str().unwrap(),
+            remote.to_str().unwrap(),
+        ],
+    );
+    let dir = root.join("alice");
+    clone(&remote, &dir, "Alice");
+    let mut a = Ctx::open(&dir, &root.join("alice-home")).unwrap();
+    a.config.live.transport = "git".into();
+    let err = session::create(&mut a, "Greeting functions", None).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("--force-push-to-project-git-repo"),
+        "{err:#}"
+    );
+    assert_eq!(a.git.current_branch().as_deref(), Some("main"));
+    assert!(!dir.join(".rsr").exists(), "nothing was written");
+    let records = rsr_core::testing::bare_repo("records");
+    let url = records.path().to_string_lossy().to_string();
+    let c = session::create(&mut a, "Greeting functions", Some(&url)).unwrap();
+    let branch = transport::branch_name(&c.id);
+    let config = a
+        .git
+        .run(&["show", &format!("{branch}:.rsr/config.toml")])
+        .unwrap();
+    assert!(config.contains(&url), "{config}");
+    let live = a.records.as_ref().unwrap().live_branch(&c.id);
+    let repo_id = &a.config.records.repo_id;
+    assert!(
+        files_on(records.path(), &live)
+            .contains(&format!("{repo_id}/changes/{}/change.json", c.id)),
+        "the session's records are in the records repository"
+    );
+    let code = a
+        .git
+        .run(&["ls-tree", "-r", "--name-only", &branch])
+        .unwrap();
+    assert!(!code.contains("changes/"), "{code}");
 }

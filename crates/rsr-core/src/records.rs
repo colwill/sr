@@ -1,16 +1,39 @@
-//! The records repository: a separate git repository that holds `changes/` and `decisions/`
-//! when `[records] url` is set. Each clone keeps it in `.rsr/local/records/`, with this
-//! repository's records in its `<repo_id>/` folder. rsr fetches it when a command starts and
-//! pushes it when the command ends. A live session keeps its records on its own branch in a
-//! worktree, which is merged once everyone has signed off and then removed.
+//! The records repository: a separate git repository that holds `changes/` and `decisions/`.
+//! rsr keeps records in the project's own repository only when --force-push-to-project-git-repo
+//! is passed. Each clone keeps the records repository in `.rsr/local/records/`, with this
+//! repository's records in its `<repo_id>/` folder. A live session keeps its records on its own
+//! branch in a worktree, which is merged once everyone has signed off and then removed.
 use crate::config::Config;
 use crate::git::Git;
 use crate::repo::Repo;
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const LIVE_CODE_PREFIX: &str = "rsr/live/";
+
+pub const FORCE_FLAG: &str = "--force-push-to-project-git-repo";
+
+static FORCE_PROJECT: AtomicBool = AtomicBool::new(false);
+
+pub fn force_project(on: bool) {
+    FORCE_PROJECT.store(on, Ordering::Relaxed);
+}
+
+pub fn project_forced() -> bool {
+    FORCE_PROJECT.load(Ordering::Relaxed)
+}
+
+pub fn not_configured() -> anyhow::Error {
+    anyhow::anyhow!(
+        "this repository has no records repository. rsr keeps the records of each change, which \
+         are the intent, the prompts and replies, the decisions and the sign-offs, in a separate \
+         git repository. It does not write them to the project's own repository. Set the records \
+         repository with `rsr init --records <url>`. To keep the records in .rsr/ in this \
+         repository anyway, pass {FORCE_FLAG}"
+    )
+}
 
 #[derive(Debug, Clone)]
 pub struct Records {
@@ -81,13 +104,45 @@ impl Records {
         std::fs::create_dir_all(&self.clone)
             .with_context(|| format!("creating {}", self.clone.display()))?;
         let git = self.git();
-        git.run(&["init", "-q", "-b", &self.branch])?;
+        let format = self
+            .remote_object_format()
+            .map(|f| format!("--object-format={f}"));
+        let mut init = vec!["init", "-q", "-b", &self.branch];
+        init.extend(format.as_deref());
+        git.run(&init)?;
         for key in ["user.name", "user.email", "commit.gpgsign"] {
             if let Some(value) = self.code.config_get(key) {
                 git.run(&["config", key, &value])?;
             }
         }
         Ok(())
+    }
+
+    fn remote_object_format(&self) -> Option<String> {
+        let probe = self.local.join("records-probe");
+        let _ = std::fs::remove_dir_all(&probe);
+        let cloned = Git::new(&self.local).ok(&[
+            "clone",
+            "-q",
+            "--bare",
+            "--depth=1",
+            "--filter=tree:0",
+            "--no-tags",
+            "--",
+            &self.url,
+            &probe.to_string_lossy(),
+        ]);
+        let format = cloned
+            .then(|| {
+                Git::new(&probe)
+                    .run(&["rev-parse", "--show-object-format"])
+                    .ok()
+            })
+            .flatten()
+            .map(|f| f.trim().to_string())
+            .filter(|f| !f.is_empty());
+        let _ = std::fs::remove_dir_all(&probe);
+        format
     }
 
     fn has_commits(git: &Git) -> bool {
@@ -477,6 +532,79 @@ mod tests {
         assert_eq!(log.trim(), format!("rsr test: {}", c.id));
         assert!(ctx.git.dirty_code().unwrap().is_empty());
         assert!(!ctx.repo.dir().join("changes").exists());
+    }
+
+    #[test]
+    fn without_a_records_repository_nothing_is_kept_in_the_project() {
+        let fx = Fixture::new();
+        let home = crate::testing::tempfile_like::TempDir::new("home");
+        let mut ctx = Ctx::open(fx.repo_dir.path(), home.path()).unwrap();
+        assert!(!ctx.force_project_records);
+        ctx.init(None).unwrap();
+        let err = ctx.require_records().unwrap_err();
+        assert!(format!("{err:#}").contains(FORCE_FLAG), "{err:#}");
+        assert!(ctx.repo.config_path().exists());
+        assert!(!ctx.repo.dir().join("changes").exists());
+        assert!(!ctx.repo.dir().join("decisions").exists());
+    }
+
+    #[test]
+    fn opening_a_repository_does_not_add_a_key() {
+        let fx = Fixture::new();
+        fx.ctx();
+        let home = crate::testing::tempfile_like::TempDir::new("home");
+        let other = Ctx::open(fx.repo_dir.path(), home.path()).unwrap();
+        assert!(!other.key_path().exists());
+        assert!(!other.key_published().unwrap());
+        assert!(other.publish_key().unwrap());
+        assert!(other.key_published().unwrap());
+    }
+
+    #[test]
+    fn a_published_key_does_not_hold_the_email() {
+        let fx = Fixture::new();
+        let ctx = fx.ctx();
+        ctx.publish_key().unwrap();
+        let text = std::fs::read_to_string(ctx.key_path()).unwrap();
+        let key: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut fields: Vec<&str> = key
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|k| k.as_str())
+            .collect();
+        fields.sort();
+        assert_eq!(fields, ["fingerprint", "name", "public_key"]);
+        assert!(!text.contains("test@example.com"));
+    }
+
+    #[test]
+    fn a_sha256_records_repository_gets_a_sha256_clone() {
+        let fx = Fixture::with_records();
+        let url = fx.records_url().unwrap();
+        std::fs::remove_dir_all(&url).unwrap();
+        std::fs::create_dir_all(&url).unwrap();
+        Git::new(&url)
+            .run(&[
+                "init",
+                "-q",
+                "--bare",
+                "--object-format=sha256",
+                "-b",
+                "main",
+            ])
+            .unwrap();
+        let ctx = fx.ctx();
+        let r = ctx.records.clone().unwrap();
+        let c = Change::create(&ctx, "first", Mode::Solo, None).unwrap();
+        r.sync("rsr test").unwrap();
+        let format = r.git().run(&["rev-parse", "--show-object-format"]).unwrap();
+        assert_eq!(format.trim(), "sha256");
+        let files = remote_files(&url, "main");
+        assert!(
+            files.contains(&format!("{}/changes/{}/change.json", r.repo_id, c.id)),
+            "{files:?}"
+        );
     }
 
     #[test]

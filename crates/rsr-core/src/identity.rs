@@ -1,4 +1,4 @@
-//! Engineer identity: a local ed25519 keypair plus name/email.
+//! Engineer identity: a local ed25519 keypair plus a display name.
 //!
 //! User verification is out of scope: a key proves that the same person signed
 //! consistently, not who they are. Public keys are published into the repo under
@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 #[derive(Serialize, Deserialize)]
 struct IdentityFile {
     name: String,
-    email: String,
     secret_key: String,
     public_key: String,
 }
@@ -25,13 +24,11 @@ struct IdentityFile {
 pub struct PublicKey {
     pub fingerprint: String,
     pub name: String,
-    pub email: String,
     pub public_key: String,
 }
 
 pub struct Identity {
     pub name: String,
-    pub email: String,
     key: SigningKey,
 }
 
@@ -39,7 +36,6 @@ impl std::fmt::Debug for Identity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Identity")
             .field("name", &self.name)
-            .field("email", &self.email)
             .field("fingerprint", &self.fingerprint())
             .finish()
     }
@@ -107,19 +103,14 @@ impl Identity {
                 Self::file(dir).display()
             );
         }
-        Ok(Some(Identity {
-            name: f.name,
-            email: f.email,
-            key,
-        }))
+        Ok(Some(Identity { name: f.name, key }))
     }
 
-    pub fn create_in(dir: &Path, name: &str, email: &str) -> Result<Identity> {
+    pub fn create_in(dir: &Path, name: &str) -> Result<Identity> {
         let mut secret = [0u8; 32];
         getrandom::fill(&mut secret).map_err(|e| anyhow::anyhow!("OS RNG unavailable: {e}"))?;
         let id = Identity {
             name: name.to_string(),
-            email: email.to_string(),
             key: SigningKey::from_bytes(&secret),
         };
         id.save_to(dir)?;
@@ -132,7 +123,6 @@ impl Identity {
             &path,
             &IdentityFile {
                 name: self.name.clone(),
-                email: self.email.clone(),
                 secret_key: hex::encode(self.key.to_bytes()),
                 public_key: self.public_hex(),
             },
@@ -154,10 +144,7 @@ impl Identity {
             .or_else(|| std::env::var("USER").ok())
             .or_else(|| std::env::var("USERNAME").ok())
             .unwrap_or_else(|| "engineer".into());
-        let email = git
-            .and_then(|g| g.config_get("user.email"))
-            .unwrap_or_default();
-        Self::create_in(dir, &name, &email)
+        Self::create_in(dir, &name)
     }
 
     pub fn load_or_create(git: Option<&Git>) -> Result<Identity> {
@@ -180,16 +167,7 @@ impl Identity {
         PublicKey {
             fingerprint: self.fingerprint(),
             name: self.name.clone(),
-            email: self.email.clone(),
             public_key: self.public_hex(),
-        }
-    }
-
-    pub fn display(&self) -> String {
-        if self.email.is_empty() {
-            self.name.clone()
-        } else {
-            format!("{} <{}>", self.name, self.email)
         }
     }
 }
@@ -222,7 +200,7 @@ mod tests {
     #[test]
     fn sign_verify_roundtrip() {
         let tmp = tempfile::tempdir().unwrap();
-        let id = Identity::create_in(tmp.path(), "Ada", "ada@example.com").unwrap();
+        let id = Identity::create_in(tmp.path(), "Ada").unwrap();
         let again = Identity::load_from(tmp.path()).unwrap().unwrap();
         assert_eq!(id.fingerprint(), again.fingerprint());
         let sig = id.sign_hex(b"hello");

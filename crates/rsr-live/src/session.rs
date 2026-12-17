@@ -10,7 +10,7 @@ use rsr_core::attest::kind;
 use rsr_core::branches;
 use rsr_core::change::{self, Change, Mode};
 use rsr_core::scope::Scope;
-use rsr_core::util::{first_line, now};
+use rsr_core::util::now;
 use rsr_core::{attest, store, ui, Config, Ctx};
 use rsr_intent::Intent;
 use rsr_ledger::{channels, kinds};
@@ -61,8 +61,11 @@ fn pull_records(ctx: &mut Ctx) -> Result<()> {
     Ok(())
 }
 
-pub fn create(ctx: &mut Ctx, title: &str) -> Result<Change> {
+pub fn create(ctx: &mut Ctx, title: &str, records_url: Option<&str>) -> Result<Change> {
     pull_records(ctx)?;
+    if records_url.is_none() {
+        ctx.require_records()?;
+    }
     require_clean(ctx)?;
     if !ctx.repo.is_initialized() {
         ctx.init(None)?;
@@ -77,10 +80,14 @@ pub fn create(ctx: &mut Ctx, title: &str) -> Result<Change> {
         .with_context(|| format!("base branch '{}' not found", ctx.config.base))?;
     let base_sha = ctx.git.rev_parse(&base_ref)?;
     ctx.git.run(&["checkout", "-q", "--detach", &base_sha])?;
-    ctx.repo.init(&ctx.config)?;
+    ctx.repo.init(&ctx.config, ctx.force_project_records)?;
     ctx.config = Config::load(&ctx.repo.config_path())?;
     ctx.refresh_records()?;
-    rsr_core::identity::publish(&ctx.repo, &ctx.identity)?;
+    if let Some(url) = records_url {
+        ctx.set_records_url(url)?;
+    }
+    ctx.require_records()?;
+    ctx.publish_key()?;
     let channel = Channel::open(ctx)?;
     let mut change = Change::new(ctx, title, Mode::Live, Some(base_sha));
     let branch = branch_name(&change.id);
@@ -122,6 +129,7 @@ pub fn join(ctx: &mut Ctx, id: &str) -> Result<Change> {
     channel.open_records(ctx, id)?;
     ctx.config = Config::load(&ctx.repo.config_path())?;
     ctx.refresh_records()?;
+    ctx.require_records()?;
     let change = Change::load(ctx, id)?;
     change::set_active(ctx, &change.id)?;
     let me = ctx.me();
@@ -130,7 +138,7 @@ pub fn join(ctx: &mut Ctx, id: &str) -> Result<Change> {
         .iter()
         .any(|p| p.key.fingerprint == me)
     {
-        rsr_core::identity::publish(&ctx.repo, &ctx.identity)?;
+        ctx.publish_key()?;
         change.add_participant(ctx, &ctx.identity)?;
         channel.publish(
             ctx,
@@ -377,10 +385,8 @@ impl<'a> Session<'a> {
             None
         } else {
             let msg = format!(
-                "rsr(live) turn {turn} by {}: {}\n\nRsr-Change: {}",
-                self.ctx.identity.name,
-                first_line(prompt, 60),
-                self.change.id
+                "rsr(live) turn {turn} by {}\n\nRsr-Change: {}",
+                self.ctx.identity.name, self.change.id
             );
             self.ctx.git.commit(&msg)?
         };
