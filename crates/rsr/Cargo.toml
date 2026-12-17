@@ -1,6 +1,6 @@
 [package]
 name = "rsr"
-description = "RunSR: sentient review process for code"
+description = "RunSR: Sentient Records for code"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

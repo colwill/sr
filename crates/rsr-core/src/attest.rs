@@ -149,7 +149,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
         let repo = Repo::new(root.path());
-        let id = Identity::create_in(home.path(), "Ada", "").unwrap();
+        let id = Identity::create_in(home.path(), "Ada").unwrap();
         publish(&repo, &id).unwrap();
         let a = Attestation::sign(&id, kind::INTENT_APPROVE, "chg-1", "abc", None, Value::Null)
             .unwrap();

@@ -1,7 +1,7 @@
-//! Layout of rsr's files. The code repository always holds `.rsr/config.toml`, `.rsr/keys/` and
-//! the uncommitted local state in `.rsr/local/`. The records (`changes/` and `decisions/`) are
-//! kept in `.rsr/` with the code, or in the `<repo_id>/` folder of a records repository's clone
-//! when `[records] url` is set.
+//! Layout of rsr's files. The code repository holds `.rsr/config.toml`, `.rsr/keys/` and the
+//! uncommitted local state in `.rsr/local/`. The records (`changes/` and `decisions/`) are kept in
+//! the `<repo_id>/` folder of the records repository's clone. They are kept in `.rsr/` with the
+//! code only when --force-push-to-project-git-repo is passed.
 use crate::config::Config;
 use crate::store;
 use anyhow::Result;
@@ -92,8 +92,8 @@ impl Repo {
         }
     }
 
-    pub fn init(&self, config: &Config) -> Result<()> {
-        if self.records.is_none() {
+    pub fn init(&self, config: &Config, project_records: bool) -> Result<()> {
+        if self.records.is_none() && project_records {
             std::fs::create_dir_all(self.changes_dir())?;
             std::fs::create_dir_all(self.decisions_dir())?;
         }

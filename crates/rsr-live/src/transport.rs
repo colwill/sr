@@ -1,8 +1,8 @@
-//! How a live session travels between partners. The session is the branch `rsr/live/<change-id>`.
-//! By default each update is a git bundle sent through a cache that each participant keeps (`kvc`)
-//! and also pushed to git. When the cache cannot start or cannot be reached, the whole session
-//! moves to git. A Redis-protocol cache (`kv`) and plain git are the other choices. Writes that can
-//! happen at the same time go to per-engineer files, and a records repository is a second branch.
+//! How a live session travels between partners. The code is on the branch `rsr/live/<change-id>`,
+//! and each update is a git bundle sent through a cache that each participant keeps (`kvc`). The
+//! code branch goes to git once everyone has signed off, and the records go to the records
+//! repository after every update. When the cache cannot be used, the whole session moves to git.
+//! A Redis-protocol cache (`kv`) and plain git are the other choices.
 use crate::code::JoinCode;
 use crate::kv::{Endpoint, Kv};
 use anyhow::{bail, Context, Result};
@@ -378,6 +378,53 @@ impl Channel {
         }
     }
 
+    pub fn writes(&self, ctx: &Ctx) -> Vec<String> {
+        let r = remote(ctx);
+        let Channel::Kv(k) = self else {
+            return vec![format!(
+                "Every update goes to your partners through the git remote '{r}'. rsr pushes the \
+                 code branch there after every update."
+            )];
+        };
+        let mut lines = vec![match &k.backend {
+            Backend::Kvc(_) => "Every update goes to your partners through a session cache that \
+                                runs inside rsr live on each computer."
+                .to_string(),
+            Backend::Redis { endpoint, .. } => format!(
+                "Every update goes to your partners through the cache at {}.",
+                endpoint.display()
+            ),
+        }];
+        lines.push(match k.push {
+            Push::Turn => {
+                format!("rsr pushes the code branch to the git remote '{r}' after every update.")
+            }
+            Push::End => format!(
+                "rsr pushes the code branch to the git remote '{r}' once, after everyone has \
+                 signed off."
+            ),
+            Push::Never => "rsr never pushes the code branch to a git remote. You push it \
+                            yourself when you open the pull request."
+                .to_string(),
+        });
+        if matches!(k.backend, Backend::Kvc(_)) {
+            match k.push {
+                Push::Turn => lines.push(format!(
+                    "If the session cache cannot be used, the session moves to the git remote \
+                     '{r}', and rsr then pushes the code branch there after every update."
+                )),
+                Push::End => lines.push(format!(
+                    "If the session cache cannot start, the session uses the git remote '{r}' \
+                     instead, and rsr then pushes the code branch there after every update. A \
+                     partner who cannot reach the cache cannot join through git, because the \
+                     code branch is not on git until everyone has signed off."
+                )),
+                Push::Never => {}
+            }
+        }
+        lines
+    }
+
     pub fn needs_git_remote(&self) -> bool {
         match self {
             Channel::Git => true,
@@ -445,6 +492,8 @@ impl Channel {
                 k.upload(ctx, branch)?;
                 if k.push == Push::Turn {
                     k.copy_to_git(ctx, branch)?;
+                } else {
+                    k.copy_records_to_git(ctx, branch)?;
                 }
             }
         }
@@ -628,7 +677,7 @@ impl KvChannel {
             return self.fall_back(ctx, branch, e);
         }
         let found = self.fetch_cache(ctx, branch)?;
-        if self.push == Push::Turn && !self.git_down.get() && self.git_due(branch) {
+        if self.push != Push::Never && !self.git_down.get() && self.git_due(branch) {
             self.check_git(ctx, branch)?;
             if self.via_git(id) {
                 return Ok(true);
@@ -787,6 +836,42 @@ impl KvChannel {
                     rec.display_url()
                 ));
             }
+        }
+        Ok(())
+    }
+
+    fn copy_records_to_git(&self, ctx: &Ctx, branch: &str) -> Result<()> {
+        let id = session_id(branch);
+        let Some(rec) = ctx.records.as_ref().filter(|rec| rec.has_live(id)) else {
+            return Ok(());
+        };
+        if self.git_down.get() {
+            return Ok(());
+        }
+        let wt = rec.live_git(id);
+        let live = rec.live_branch(id);
+        let tracking = git_records_tracking(rec, id);
+        if wt.ok_quiet(&["push", "-q", &rec.url, &format!("HEAD:refs/heads/{live}")]) {
+            wt.run(&["update-ref", &tracking, "HEAD"])?;
+            return Ok(());
+        }
+        let out = rec.git().output_quiet(&[
+            "fetch",
+            "-q",
+            &rec.url,
+            &format!("+refs/heads/{live}:{tracking}"),
+        ])?;
+        if !out.status.success() && !missing_ref(&out.stderr) {
+            let place = format!("the records repository {}", rec.display_url());
+            self.git_unreachable(&place, &out.stderr);
+            return Ok(());
+        }
+        if !wt.is_ancestor("HEAD", &tracking) {
+            ui::warn(&format!(
+                "could not push the session's records to {}. They are safe in the cache and in \
+                 your clone",
+                rec.display_url()
+            ));
         }
         Ok(())
     }

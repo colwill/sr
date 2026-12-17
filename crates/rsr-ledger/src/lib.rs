@@ -685,6 +685,8 @@ fn hook_inner() -> Result<()> {
     if !ctx.repo.is_initialized() {
         return Ok(());
     }
+    ctx.require_records()
+        .context("this prompt was not recorded")?;
     let on_main = ctx
         .git
         .current_branch()

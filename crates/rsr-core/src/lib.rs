@@ -6,6 +6,7 @@ pub mod branches;
 pub mod canon;
 pub mod change;
 pub mod config;
+pub mod consent;
 pub mod git;
 pub mod identity;
 pub mod privacy;
@@ -27,7 +28,7 @@ pub use records::Records;
 pub use repo::Repo;
 
 use anyhow::Result;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct Ctx {
     pub repo: Repo,
@@ -35,6 +36,7 @@ pub struct Ctx {
     pub config: Config,
     pub identity: Identity,
     pub records: Option<Records>,
+    pub force_project_records: bool,
 }
 
 impl Ctx {
@@ -47,15 +49,13 @@ impl Ctx {
         let repo = Repo::new(&git.root);
         let config = Config::load(&repo.config_path())?;
         let identity = Identity::load_or_create_in(identity_dir, Some(&git))?;
-        if repo.is_initialized() {
-            identity::publish(&repo, &identity)?;
-        }
         let mut ctx = Ctx {
             repo,
             git,
             config,
             identity,
             records: None,
+            force_project_records: records::project_forced(),
         };
         ctx.refresh_records()?;
         Ok(ctx)
@@ -104,6 +104,28 @@ impl Ctx {
         self.identity.fingerprint()
     }
 
+    pub fn require_records(&self) -> Result<()> {
+        if self.records.is_some() || self.force_project_records {
+            return Ok(());
+        }
+        Err(records::not_configured())
+    }
+
+    pub fn key_path(&self) -> PathBuf {
+        self.repo
+            .keys_dir()
+            .join(format!("{}.json", self.identity.fingerprint()))
+    }
+
+    pub fn key_published(&self) -> Result<bool> {
+        let key: Option<identity::PublicKey> = store::read_json_opt(&self.key_path())?;
+        Ok(key.as_ref() == Some(&self.identity.public_key()))
+    }
+
+    pub fn publish_key(&self) -> Result<bool> {
+        identity::publish(&self.repo, &self.identity)
+    }
+
     pub fn init(&mut self, base: Option<&str>) -> Result<Init> {
         let initialised = self.repo.is_initialized();
         let base = match base {
@@ -121,7 +143,7 @@ impl Ctx {
         if !initialised {
             self.config.base = base.clone();
         }
-        self.repo.init(&self.config)?;
+        self.repo.init(&self.config, self.force_project_records)?;
         if previous_base.as_deref().is_some_and(|p| p != base) {
             Config::set_base(&self.repo.config_path(), &base)?;
         }
@@ -315,6 +337,7 @@ pub mod testing {
 
         pub fn ctx(&self) -> Ctx {
             let mut ctx = Ctx::open(self.repo_dir.path(), self.home_dir.path()).unwrap();
+            ctx.force_project_records = self.records_remote.is_none();
             ctx.init(None).unwrap();
             if let Some(url) = self.records_url() {
                 ctx.set_records_url(&url).unwrap();

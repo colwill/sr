@@ -144,7 +144,7 @@ impl Default for KvcConfig {
             listen: "0.0.0.0:0".into(),
             advertise: None,
             router: true,
-            push: "turn".into(),
+            push: "end".into(),
             grace_seconds: 10,
             poll_millis: 1000,
             ticket: None,

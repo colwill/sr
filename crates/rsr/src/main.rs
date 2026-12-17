@@ -1,4 +1,4 @@
-//! `rsr` — RunSR: a sentient review process for code instead of old-school PRs.
+//! `rsr` — RunSR: Sentient Records for code, in place of old-school PRs.
 //!
 //! This binary is a thin dispatcher; each sub-command lives in its own crate.
 
@@ -6,14 +6,15 @@ use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 use rsr_core::branches;
 use rsr_core::change::{self, Change, Mode};
-use rsr_core::{ui, Check, Ctx, Records, StepStatus};
+use rsr_core::records::FORCE_FLAG;
+use rsr_core::{consent, ui, Check, Ctx, Records, StepStatus};
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Parser, Debug)]
 #[command(
     name = "rsr",
     version,
-    about = "RunSR — sentient review process for code",
+    about = "RunSR — Sentient Records for code",
     long_about = "Run `rsr` for the guided flow (intent → ledger → summary → audit → decisions → sign-off),\n\
                   `rsr <step>` to resume a step, or `rsr live` to pair program."
 )]
@@ -30,6 +31,12 @@ struct Cli {
         help = "Run on or against `main` (or `master`), which rsr refuses by default: changes go to `rsr/default`. RSR_USE_MAIN=1 does the same for the hook and CI"
     )]
     use_main: bool,
+    #[arg(
+        long = "force-push-to-project-git-repo",
+        global = true,
+        help = "Keep the records (the intent, the prompts and replies, the decisions and the sign-offs) in .rsr/ in this project's own repository, where they are committed with the code. Without this flag, rsr keeps records only in the records repository that `rsr init --records <url>` sets. rsr never saves this flag, so pass it on every run"
+    )]
+    force_push_to_project_git_repo: bool,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -60,7 +67,7 @@ enum Cmd {
         #[arg(
             long,
             value_name = "URL",
-            help = "Keep the records in this git repository instead of in .rsr/ with the code"
+            help = "Git repository for the records. rsr does not write records to this project's repository"
         )]
         records: Option<String>,
         #[arg(long, help = "Also install the Claude Code ledger hook")]
@@ -110,6 +117,7 @@ const STEPS: [(&str, StatusFn, InteractiveFn); 6] = [
 
 fn main() {
     let cli = Cli::parse();
+    rsr_core::records::force_project(cli.force_push_to_project_git_repo);
     if let Some(Cmd::Ledger(args)) = &cli.cmd {
         if args.is_hook() {
             rsr_ledger::hook_main();
@@ -219,6 +227,16 @@ fn run(cli: Cli) -> Result<()> {
             hook,
         }) => {
             let mut ctx = Ctx::load(&cwd()?)?;
+            let url = records
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .map(str::to_string);
+            if url.is_none() {
+                ctx.require_records()?;
+            }
+            let fresh = !ctx.repo.is_initialized();
+            let written = consent::init_lines(&ctx, None, url.as_deref());
             let init = ctx.init(base.as_deref())?;
             report_init(&ctx, &init);
             ui::ok(&format!(
@@ -226,8 +244,17 @@ fn run(cli: Cli) -> Result<()> {
                 ctx.repo.rel(&ctx.repo.dir()),
                 ctx.config.base
             ));
-            if let Some(url) = records {
+            if let Some(url) = url {
                 set_records(&mut ctx, &url)?;
+            }
+            if fresh {
+                ui::info(
+                    "rsr wrote these files to this repository. It does not commit them. Review \
+                     them and commit them yourself.",
+                );
+                for line in written {
+                    println!("  - {line}");
+                }
             }
             move_off_main(&ctx);
             if hook {
@@ -241,11 +268,12 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Some(Cmd::Records) => {
-            let ctx = initialised()?;
+            let ctx = initialised(false)?;
             match &ctx.records {
                 None => ui::info(&format!(
-                    "records are kept in {} and committed with the code; \
-                     `rsr init --records <url>` keeps them in a repository of their own",
+                    "the records are kept in {} and committed with the code, because you passed \
+                     {FORCE_FLAG}. Run `rsr init --records <url>` to keep them in a repository of \
+                     their own",
                     ctx.repo.rel(&ctx.repo.dir())
                 )),
                 Some(r) => {
@@ -263,7 +291,7 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Some(Cmd::New { title }) => {
-            let ctx = initialised()?;
+            let ctx = initialised(true)?;
             let title = if title.is_empty() {
                 ui::input_required("Title of the change:", None)?
             } else {
@@ -273,14 +301,14 @@ fn run(cli: Cli) -> Result<()> {
             print_checklist(&ctx, &c)
         }
         Some(Cmd::Status) => {
-            let ctx = initialised()?;
+            let ctx = initialised(false)?;
             let c = change::resolve(&ctx, explicit)?;
             print_checklist(&ctx, &c)?;
             print_ccc(&ctx);
             Ok(())
         }
         Some(Cmd::Changes) => {
-            let ctx = initialised()?;
+            let ctx = initialised(false)?;
             let active = change::active(&ctx)?.map(|c| c.id);
             for c in Change::list(&ctx)? {
                 let mark = if Some(&c.id) == active.as_ref() {
@@ -303,7 +331,7 @@ fn run(cli: Cli) -> Result<()> {
             run_tests,
             commit,
         }) => {
-            let ctx = initialised()?;
+            let ctx = initialised(false)?;
             let mut failed = 0;
             let mut count = |checks: Vec<Check>| {
                 for check in checks {
@@ -357,7 +385,7 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Some(Cmd::Intent(args)) => {
-            let ctx = initialised()?;
+            let ctx = initialised(true)?;
             let c = match explicit {
                 Some(_) => change::resolve(&ctx, explicit)?,
                 None => match change::active(&ctx)? {
@@ -374,7 +402,7 @@ fn run(cli: Cli) -> Result<()> {
         Some(Cmd::Audit(args)) => with_change(explicit, |ctx, c| rsr_audit::run(ctx, c, args)),
         Some(Cmd::Pr(args)) => with_change(explicit, |ctx, c| rsr_pr::run(ctx, c, args)),
         Some(Cmd::Decisions(args)) => {
-            let ctx = initialised()?;
+            let ctx = initialised(args.needs_change())?;
             let c = if args.needs_change() {
                 Some(change::resolve(&ctx, explicit)?)
             } else {
@@ -385,16 +413,18 @@ fn run(cli: Cli) -> Result<()> {
     }
 }
 
-fn initialised() -> Result<Ctx> {
-    let mut ctx = Ctx::load(&cwd()?)?;
-    branches::check(&ctx)?;
+fn initialised(sign: bool) -> Result<Ctx> {
+    let ctx = Ctx::load(&cwd()?)?;
     if !ctx.repo.is_initialized() {
-        let init = ctx.init(None)?;
-        report_init(&ctx, &init);
-        ui::info(&format!(
-            "initialised .rsr/ (base branch '{}')",
-            ctx.config.base
-        ));
+        bail!(
+            "this repository has no .rsr/ yet. Run `rsr` to set it up, or run \
+             `rsr init --records <url>`"
+        );
+    }
+    branches::check(&ctx)?;
+    ctx.require_records()?;
+    if sign {
+        consent::ensure_key(&ctx)?;
     }
     begin_records(&ctx)?;
     Ok(ctx)
@@ -404,15 +434,29 @@ fn set_records(ctx: &mut Ctx, url: &str) -> Result<()> {
     ctx.set_records_url(url)?;
     let r = ctx.records.as_ref().expect("records were just set");
     ui::ok(&format!(
-        "records go to {} (folder '{}'); commit .rsr/config.toml so your team's go there too",
+        "the records go to {}, in the folder '{}'. rsr does not commit .rsr/config.toml. Commit \
+         it so that your team's records go there too",
         r.display_url(),
         r.repo_id
     ));
+    let left: Vec<String> = ["changes", "decisions"]
+        .iter()
+        .map(|d| ctx.repo.dir().join(d))
+        .filter(|d| d.exists())
+        .map(|d| ctx.repo.rel(&d))
+        .collect();
+    if !left.is_empty() {
+        ui::warn(&format!(
+            "{} still hold records from before. They stay in this repository, and rsr no longer \
+             reads them. Move them to the records repository yourself",
+            left.join(" and ")
+        ));
+    }
     begin_records(ctx)
 }
 
 fn with_change(explicit: Option<&str>, f: impl FnOnce(&Ctx, &Change) -> Result<()>) -> Result<()> {
-    let ctx = initialised()?;
+    let ctx = initialised(true)?;
     let c = change::resolve(&ctx, explicit)?;
     branches::check_branch(c.branch.as_deref())?;
     f(&ctx, &c)
@@ -535,27 +579,47 @@ fn guided(explicit: Option<&str>) -> Result<()> {
             "Branch that changes go to (not main):",
             Some(branches::DEFAULT_BASE),
         )?;
+        branches::check_base(&base)?;
+        let url = consent::ask_records_url(&ctx)?;
+        consent::agree(
+            "rsr writes the following to this repository. It does not commit anything. You \
+             review the files and commit them yourself.",
+            &consent::init_lines(&ctx, Some(&base), url.as_deref()),
+            "Set up rsr in this repository?",
+        )?;
         let init = ctx.init(Some(&base))?;
         report_init(&ctx, &init);
         ui::ok("initialised .rsr/");
-        let url = ui::input(
-            "Git repository for the records (empty: keep them in .rsr/ with the code):",
-            None,
-        )?;
-        if !url.trim().is_empty() {
+        if let Some(url) = url {
             set_records(&mut ctx, &url)?;
         }
         move_off_main(&ctx);
         print_ccc(&ctx);
         if ui::confirm(
-            "Install the Claude Code hook so prompts are recorded automatically?",
-            true,
+            "Install the Claude Code hook? rsr adds it to .claude/settings.json in this \
+             repository, and then your Claude Code prompts are recorded automatically.",
+            false,
         )? {
             let f = rsr_ledger::install_hook(&ctx, false)?;
             ui::ok(&format!("hook installed in {}", ctx.repo.rel(&f)));
         }
+    } else if ctx.records.is_none() && !ctx.force_project_records {
+        if let Some(url) = consent::ask_records_url(&ctx)? {
+            consent::agree(
+                "rsr adds the records repository to this repository's settings. It does not \
+                 commit the change. Commit it so that your team's records go there too.",
+                &[format!(
+                    "{} gets a [records] table with the URL {url}.",
+                    ctx.repo.rel(&ctx.repo.config_path())
+                )],
+                "Add it?",
+            )?;
+            set_records(&mut ctx, &url)?;
+        }
     }
     branches::check(&ctx)?;
+    ctx.require_records()?;
+    consent::ensure_key(&ctx)?;
     begin_records(&ctx)?;
     let c = match explicit {
         Some(_) => {

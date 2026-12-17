@@ -1,7 +1,7 @@
 <p align="center" style="width:100%"><a href="https://github.com/colwill/sr" target="_blank"><img src="logo.png" alt="RUNSR Logo"></a></p>
 
 
-# SR (Sentient Review)
+# SR (Sentient Records)
 
 PRs really suck;
 
@@ -55,9 +55,10 @@ To build from source, run `cargo build --release && ./target/release/rsr install
 
 ## Review a change
 
-Run `rsr` on a branch of your repository. The first time, it creates `.rsr/` and the `rsr/default` branch, and
-offers to install the Claude Code hook. After that, it takes you through these steps in order and remembers where
-you stopped.
+Run `rsr` on a branch of your repository. The first time, rsr asks for the records repository, lists the files and
+the branch that it will create in your repository, and waits for you to agree. It does not commit anything. Then it
+asks whether to install the Claude Code hook. After that, it takes you through these steps in order and remembers
+where you stopped.
 
 1. **Intent** (`rsr intent`). Write the problem, the acceptance criteria, the frozen tests and the paths that may
    change, then approve it. Approving signs the intent. Editing it afterwards cancels the approval.
@@ -86,7 +87,7 @@ again, or `rsr pr report --out <path>` to write it somewhere else.
 | `rsr <step>` | Goes straight to a step |
 | `rsr verify` | Runs every check again and exits with 1 if one fails, for CI |
 | `rsr verify --commit <rev>` | Checks a merged commit against the records it names, for CI |
-| `rsr init --records <url>` | Keeps the records in a separate git repository |
+| `rsr init --records <url>` | Sets up `.rsr/` and the records repository without asking questions |
 | `rsr records` | Shows where the records are kept, and pushes and fetches them |
 | `rsr decisions why src/lib.rs:42` | Shows the decisions behind a line of code |
 | `rsr ledger install-hook` | Records Claude Code sessions automatically |
@@ -121,14 +122,14 @@ rsr live --join <join code>   # your partner runs the line that rsr live shows y
    separately, with your own risk acknowledgements and your own audit sample.
 4. When you have both reviewed it, you both sign off, and rsr writes `PR.md` with links to the whole session.
 
-The session runs on the branch `rsr/live/<id>`. If an audit finds a defect, reopen the session, fix it and agree
-to finish again. A recording of a pair session is in [demo/rsr-live-review.mp4](demo/rsr-live-review.mp4).
+The code is on the branch `rsr/live/<id>`, and the records go to the records repository. If an audit finds a
+defect, reopen the session, fix it and agree to finish again. A recording of a pair session is in [demo/rsr-live-review.mp4](demo/rsr-live-review.mp4).
 
 Set `agent.command` in `.rsr/config.toml` to have rsr run the agent on your turn, for example
 `["claude", "-p", "--permission-mode", "acceptEdits", "{prompt}"]`. Without it, rsr shows you the prompt to run in
 your own agent.
 
-### How updates reach your partner
+### How updates sync to your colleague
 
 By default, rsr sends updates through a cache that runs inside `rsr live` on each computer, so no server is
 needed. The engineer who starts the session hosts the cache, and the partner's copy receives each update as soon
@@ -146,15 +147,27 @@ A join code on the command line can be read by other users of the same computer 
 saved in your shell history. On a computer that other people use, run `rsr live --join` without the code, and rsr
 asks you to paste it.
 
-rsr also pushes each update to the git remote. If the cache cannot be used, the session moves to git.
+### What a live session commits and pushes
 
-- If the host's cache cannot start, the session uses git from the beginning.
-- If the partner joins with the session id instead of the join code, or cannot reach the host's cache, the partner
-  joins through git. The host's rsr checks git every `poll_seconds` (3 by default), finds the partner's update and
-  moves the whole session to git.
-- If git cannot be reached, rsr shows a warning and the session continues through the cache.
-- If the two computers run different versions of rsr, or the join code is wrong, rsr stops with an error instead
-  of moving the session to git.
+Before you start a session or join one, `rsr live` lists what it will commit and push and where, and waits for you
+to agree. It does not ask again when you return to a session that you are already in.
+
+- rsr commits the code that the agent writes on each turn to the branch `rsr/live/<id>` in your repository. The
+  commit message names the turn and the engineer. It does not contain the prompt.
+- The session's records, which are the intent, every prompt and reply, the decisions and the sign-offs, go to the
+  records repository after every update and again when everyone has signed off. They never go to the project's
+  repository. If no records repository is set, `rsr live` asks for one, and it does not start without one.
+- rsr pushes the code branch to the git remote once, after everyone has signed off. You choose when to open the PR to `auto-merge` into `main`.
+
+If the cache cannot be used, the session can move to git.
+
+- If the host's cache cannot start, the session uses git from the beginning. `rsr` pushes the code branch to the
+  git remote after every update.
+- `push = "end"` (The default) means a partner who cannot reach the host's cache cannot join through git, because the
+  code branch is not on git until everyone has signed off. rsr stops with an error that asks for the join code.
+- `push = "turn"`, rsr pushes the code branch to the git remote after every turn. A partner who joins with the
+  session id instead of the join code, or who cannot reach the host's cache, then joins through git. The host's rsr
+  checks git every `poll_seconds` (3 by default), finds the partner's update and moves the whole session to git.
 
 Once a session has moved to git, it stays on git. Over git, each turn reaches your partner within a few seconds.
 
@@ -165,14 +178,15 @@ transport = "kvc"      # the default. The other choices are "git" and "kv"
 
 [live.kvc]
 listen = "0.0.0.0:0"   # the default. Listens on every network interface, on a port the system picks
-push = "turn"          # the default. Pushes every update to git. "end" pushes once at sign-off
+push = "end"           # the default. Pushes the code branch to git once, after sign-off
 router = true          # the default. Asks the router to forward the port
 ```
 
-With `push = "end"`, the session is not on git until you have both signed off, so a partner who cannot reach the
-cache cannot join through git. With `push = "never"`, rsr never uses git for the session and stops with an error
-when the cache cannot be used. To use only git, set `transport = "git"`. Repositories that were set up with an
-older version of rsr have `transport = "git"` in `.rsr/config.toml`, and they keep using git until you change it.
+`push = "turn"` pushes the code branch after every update, and `push = "never"` never pushes it. With
+`push = "never"`, rsr never uses git for the session and stops with an error when the cache cannot be used. The
+`push` setting applies only to the code branch. The records always go to the records repository. To use only git,
+set `transport = "git"`. Repositories that were set up with an older version of rsr may have `push = "turn"` or
+`transport = "git"` in `.rsr/config.toml`, and they keep that behaviour until you change it.
 
 ### Connecting across networks
 
@@ -248,19 +262,10 @@ To turn ccc off, set `mode = "off"` under `[ccc]` in `.rsr/config.toml`, or set 
 
 ## Where records are kept
 
-By default, records are kept in `.rsr/` and committed with the code, so they are reviewed, merged and verified like
-code.
-
-| Path | Contents |
-|---|---|
-| `.rsr/config.toml` | Base branch, flag thresholds, audit confidence, agent command, live transport, ccc settings, records repository |
-| `.rsr/changes/<id>/` | One change's intent, ledger, brief, audits, signatures and `PR.md` |
-| `.rsr/decisions/` | Decisions, which are kept after the change that made them |
-| `.rsr/keys/` | Engineers' public keys |
-
-### A records repository
-
-You can keep the records in a separate git repository, so that the code repository holds only code.
+rsr keeps the records of each change in a separate git repository, which this README calls the records repository.
+The records are the intent, the ledger of prompts, replies and tool calls, the change brief, the audits, the
+decisions, the sign-offs and `PR.md`. rsr does not write them to the project's own repository. If no records
+repository is set, plain `rsr` and `rsr live` ask for one, and every other command stops with an error.
 
 ```sh
 rsr init --records git@github.com:acme/payments-records.git
@@ -290,8 +295,42 @@ branch = "main"
   that the workflow runs in, so give the job a deploy key or a GitHub App token for the records repository.
 
 In a live session, the session's records go on their own branch in the records repository,
-`live/<repo_id>/<change-id>`. When everyone has signed off, rsr merges them into the branch set in `[records]` and
-later deletes the session's branch.
+`live/<repo_id>/<change-id>`, after every update. When everyone has signed off, rsr merges them into the branch set
+in `[records]` and later deletes the session's branch.
+
+| Path | Contents |
+|---|---|
+| `.rsr/config.toml` | Base branch, flag thresholds, audit confidence, agent command, live transport, ccc settings, records repository |
+| `.rsr/keys/` | Engineers' public keys, each with the engineer's git name and no email address |
+| `<repo_id>/changes/<id>/` in the records repository | One change's intent, ledger, brief, audits, signatures and `PR.md` |
+| `<repo_id>/decisions/` in the records repository | Decisions, which are kept after the change that made them |
+
+### What rsr writes to the project's repository
+
+- `.rsr/config.toml`, `.rsr/.gitignore` and your public key in `.rsr/keys/`. Plain `rsr` lists these files and asks
+  before it creates them. `rsr init` creates them because you ran it, and then lists what it wrote.
+- The public key of each engineer who uses rsr in the repository. rsr asks before it adds a key. A key file holds
+  the key, its fingerprint and your git name. It does not hold your email address.
+- `.claude/settings.json`, but only if you agree to install the Claude Code hook or run `rsr ledger install-hook`.
+- rsr does not commit any of these files. You review them and commit them yourself.
+- `rsr live` is the exception. It commits the code from each turn, and the files above, to the session branch. It
+  asks before the session starts, as described in
+  [What a live session commits and pushes](#what-a-live-session-commits-and-pushes).
+
+The questions default to no. When rsr runs without a terminal and nobody answers, it stops and writes nothing.
+
+### Keeping the records in the project's repository
+
+To keep the records in `.rsr/changes/` and `.rsr/decisions/` in the project's repository, pass
+`--force-push-to-project-git-repo` on every command, for example `rsr --force-push-to-project-git-repo status`.
+rsr never saves this choice, so it never becomes the default for your team. In this mode you commit the records with
+the code, and `rsr live` commits them to the session branch. The Claude Code hook records nothing in this mode,
+because the hook's command does not include the flag. Use `rsr ledger import` with the flag after the session
+instead.
+
+Repositories that kept their records in `.rsr/` with an older version of rsr need the flag until they move to a
+records repository. When you set a records repository, the records in `.rsr/changes/` and `.rsr/decisions/` stay
+where they are, and rsr no longer reads them. Move them to the records repository yourself.
 
 ### Merging a change
 
@@ -323,8 +362,8 @@ Before rsr signs a ledger entry, it removes secrets and private details from it.
 
 This applies to prompts, agent replies, tool calls and their output, whether they come from the hook, an import or
 `rsr live`. rsr removes the text without leaving a placeholder, and tells you on screen what it removed.
-`rsr verify` scans the ledger again for secrets and home directory paths. Your git name and email still sign each
-entry.
+`rsr verify` scans the ledger again for secrets and home directory paths. Your key signs each entry, and each entry
+shows your git name.
 
 rsr also leaves out requests that reach outside the project. It does not record a tool call that reads or changes
 files outside the project, or the reply from that turn. It leaves out the whole turn when a prompt names files

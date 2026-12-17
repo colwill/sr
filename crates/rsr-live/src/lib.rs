@@ -14,7 +14,8 @@ use anyhow::{bail, Context, Result};
 use code::JoinCode;
 use rsr_core::canon::sha256_hex;
 use rsr_core::change::{Change, Mode};
-use rsr_core::{ui, Ctx, Git};
+use rsr_core::records::FORCE_FLAG;
+use rsr_core::{consent, ui, Ctx, Git};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
@@ -201,7 +202,10 @@ fn run_args(args: Args) -> Result<()> {
         None => join.map(|j| j.trim().to_string()),
     };
     let id = match join {
-        Some(id) => session::join(&mut ctx, &id)?.id,
+        Some(id) => {
+            agree_to_session(&ctx, &channel, Some(&id), None)?;
+            session::join(&mut ctx, &id)?.id
+        }
         None => match resume_id(&ctx)? {
             Some(id) => session::join(&mut ctx, &id)?.id,
             None => {
@@ -222,7 +226,10 @@ fn run_args(args: Args) -> Result<()> {
                     chosen = open.get(i).map(|(id, _)| id.clone());
                 }
                 match chosen {
-                    Some(id) => session::join(&mut ctx, &id)?.id,
+                    Some(id) => {
+                        agree_to_session(&ctx, &channel, Some(&id), None)?;
+                        session::join(&mut ctx, &id)?.id
+                    }
                     None => {
                         let title = match args.title {
                             Some(t) => t,
@@ -231,7 +238,9 @@ fn run_args(args: Args) -> Result<()> {
                                 None,
                             )?,
                         };
-                        let c = session::create(&mut ctx, &title)?;
+                        let url = consent::ask_records_url(&ctx)?;
+                        agree_to_session(&ctx, &channel, None, url.as_deref())?;
+                        let c = session::create(&mut ctx, &title, url.as_deref())?;
                         ui::ok(&format!(
                             "started live session {} on branch {}",
                             c.id,
@@ -244,6 +253,73 @@ fn run_args(args: Args) -> Result<()> {
         },
     };
     repl::run(&ctx, &id)
+}
+
+fn agree_to_session(
+    ctx: &Ctx,
+    channel: &transport::Channel,
+    join: Option<&str>,
+    records_url: Option<&str>,
+) -> Result<()> {
+    let branch = transport::branch_name(join.unwrap_or("<change-id>"));
+    let mut lines = vec![format!(
+        "rsr commits the code that the agent writes on each turn to the branch {branch} in this \
+         repository."
+    )];
+    let config = ctx.repo.rel(&ctx.repo.config_path());
+    if join.is_none() && !ctx.repo.is_initialized() {
+        lines.extend(consent::init_lines(ctx, None, records_url));
+        lines.push("rsr commits these files on the session branch.".into());
+    } else {
+        lines.push(format!(
+            "{} holds your public key. rsr adds it if it is not there yet, and commits it on the \
+             session branch.",
+            ctx.repo.rel(&ctx.key_path())
+        ));
+        if let Some(url) = records_url {
+            lines.push(format!(
+                "{config} gets a [records] table with the URL {url}. rsr commits it on the \
+                 session branch."
+            ));
+        }
+    }
+    lines.extend(channel.writes(ctx));
+    let what = "The session's records, which are the intent, every prompt and reply, the \
+                decisions and the sign-offs,";
+    let url = records_url
+        .map(str::to_string)
+        .or_else(|| ctx.records.as_ref().map(|r| r.display_url()));
+    lines.push(match (url, join.is_some(), ctx.force_project_records) {
+        (Some(url), _, _) => format!(
+            "{what} go to the records repository {url}. rsr pushes them there after every update \
+             and when everyone has signed off."
+        ),
+        (None, true, false) => format!(
+            "{what} go to the records repository that the session's {config} names. rsr pushes \
+             them there after every update and when everyone has signed off. rsr stops if the \
+             session has no records repository."
+        ),
+        (None, true, true) => format!(
+            "{what} go to the records repository that the session's {config} names. If it names \
+             none, they are committed on the code branch in this repository, because you passed \
+             {FORCE_FLAG}."
+        ),
+        (None, false, _) => format!(
+            "{what} are committed on the code branch in this repository, because you passed \
+             {FORCE_FLAG}."
+        ),
+    });
+    let (intro, question) = match join {
+        Some(_) => (
+            "rsr live does the following when you join this session.",
+            "Join the session?",
+        ),
+        None => (
+            "rsr live does the following in this session.",
+            "Start the session?",
+        ),
+    };
+    consent::agree(intro, &lines, question)
 }
 
 fn clone_for(code: &JoinCode) -> Option<String> {
