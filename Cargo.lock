@@ -692,7 +692,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rsr"
-version = "1.0.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -712,7 +712,7 @@ dependencies = [
 
 [[package]]
 name = "rsr-audit"
-version = "1.0.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -729,7 +729,7 @@ dependencies = [
 
 [[package]]
 name = "rsr-ccc"
-version = "1.0.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "rsr-core",
@@ -740,7 +740,7 @@ dependencies = [
 
 [[package]]
 name = "rsr-core"
-version = "1.0.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -757,7 +757,7 @@ dependencies = [
 
 [[package]]
 name = "rsr-decisions"
-version = "1.0.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "rsr-install"
-version = "1.0.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -779,7 +779,7 @@ dependencies = [
 
 [[package]]
 name = "rsr-intent"
-version = "1.0.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -791,7 +791,7 @@ dependencies = [
 
 [[package]]
 name = "rsr-kvc"
-version = "1.0.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -808,7 +808,7 @@ dependencies = [
 
 [[package]]
 name = "rsr-ledger"
-version = "1.0.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -821,7 +821,7 @@ dependencies = [
 
 [[package]]
 name = "rsr-live"
-version = "1.0.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "rsr-pr"
-version = "1.0.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "rsr-summary"
-version = "1.0.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "clap",
